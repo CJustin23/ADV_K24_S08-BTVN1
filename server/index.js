@@ -1,6 +1,93 @@
+import {createReadStream, existsSync, statSync} from 'node:fs';
 import {createServer} from 'node:http';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {db} from './db.js';
 import {checkDuration} from './duration.js';
+
+const DIST_DIR = fileURLToPath(new URL('../dist', import.meta.url));
+const PORT = Number(process.env.PORT) || 5191;
+const HOST = process.env.HOST || '0.0.0.0';
+
+const CONTENT_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+const serveStatic = (request, response, pathname) => {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.writeHead(405, {'content-type': 'text/plain; charset=utf-8'});
+    response.end('Phương thức không được hỗ trợ');
+    return;
+  }
+
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(pathname);
+  } catch {
+    response.writeHead(400, {'content-type': 'text/plain; charset=utf-8'});
+    response.end('Đường dẫn không hợp lệ');
+    return;
+  }
+
+  const relativePath = decodedPath.replace(/^\/+/, '');
+  let targetPath = path.resolve(DIST_DIR, relativePath || 'index.html');
+  const distRoot = path.resolve(DIST_DIR);
+
+  if (targetPath !== distRoot && !targetPath.startsWith(distRoot + path.sep)) {
+    response.writeHead(403, {'content-type': 'text/plain; charset=utf-8'});
+    response.end('Truy cập bị từ chối');
+    return;
+  }
+
+  const isExistingFile = (filePath) => {
+    try {
+      return existsSync(filePath) && statSync(filePath).isFile();
+    } catch {
+      return false;
+    }
+  };
+
+  if (!isExistingFile(targetPath)) {
+    targetPath = path.join(distRoot, 'index.html');
+  }
+
+  if (!isExistingFile(targetPath)) {
+    response.writeHead(503, {'content-type': 'text/plain; charset=utf-8'});
+    response.end('Chưa build giao diện. Hãy chạy npm run build trước khi chạy npm start.');
+    return;
+  }
+
+  const ext = path.extname(targetPath).toLowerCase();
+  const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
+  const isAsset = targetPath.startsWith(path.join(distRoot, 'assets') + path.sep);
+  const cacheControl = isAsset ? 'public, max-age=31536000, immutable' : 'no-cache';
+
+  response.writeHead(200, {
+    'content-type': contentType,
+    'cache-control': cacheControl,
+  });
+
+  if (request.method === 'HEAD') {
+    response.end();
+    return;
+  }
+
+  createReadStream(targetPath).pipe(response);
+};
 
 const send = (response, status, body) => {
   response.writeHead(status, {'content-type': 'application/json; charset=utf-8'});
@@ -22,6 +109,9 @@ const BOOKING_SELECT = `
 
 createServer(async (request, response) => {
   const url = new URL(request.url, 'http://localhost');
+  if (request.method === 'GET' && url.pathname === '/api/health') {
+    return send(response, 200, {ok: true});
+  }
   if (request.method === 'GET' && url.pathname === '/api/rooms') {
     return send(response, 200, db.prepare('SELECT * FROM rooms').all());
   }
@@ -125,5 +215,8 @@ createServer(async (request, response) => {
     const booking = db.prepare(`${BOOKING_SELECT} WHERE b.id = ?`).get(newId);
     return send(response, 200, {ok: true, booking});
   }
-  return send(response, 404, {error: 'Không tìm thấy'});
-}).listen(5191, () => console.log('API: http://localhost:5191'));
+  if (url.pathname.startsWith('/api/')) {
+    return send(response, 404, {error: 'Không tìm thấy'});
+  }
+  return serveStatic(request, response, url.pathname);
+}).listen(PORT, HOST, () => console.log(`Server: http://${HOST}:${PORT}`));

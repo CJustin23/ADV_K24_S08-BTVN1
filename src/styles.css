@@ -260,3 +260,31 @@ select {
 .room-book-btn {
   width: 100%;
 }
+
+.app-notice {
+  margin-top: 24px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+@media (max-width: 600px) {
+  body {
+    padding: 14px;
+  }
+
+  .app-nav {
+    width: 100%;
+  }
+
+  .nav-btn {
+    flex: 1;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+    text-align: center;
+  }
+}
